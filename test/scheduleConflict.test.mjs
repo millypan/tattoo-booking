@@ -79,3 +79,66 @@ test('payment stage change before tattoo time keeps an existing consultation', (
   const prior = { properties: { '時間': { date: { start: '2026-11-29T18:00:00+08:00' } } } };
   assert.equal(workScheduleForBooking(customPlan({ '刺青時間': { date: null } }), prior).category, '諮詢');
 });
+
+
+const { bookingVisits, appointmentConflictGroups } = await import('../lib/scheduleConflict.mjs');
+function scheduled(id, start, extra = {}) { return { id, properties: {
+  '工作行程時間': { date: { start } }, '行程分類': { select: { name: '刺青已付全額' } }, ...extra,
+} }; }
+test('different orders at the same instant conflict regardless of category or timezone notation', () => {
+  const a = scheduled('a', '2026-12-16T11:00:00+08:00');
+  const b = scheduled('b', '2026-12-16T03:00:00Z', { '行程分類': { select: { name: '諮詢｜已付押金' } } });
+  assert.equal(appointmentConflictGroups([a, b]).length, 1);
+});
+test('cancelled orders do not occupy a time and an order cannot conflict with itself', () => {
+  const start = '2026-12-16T11:00:00+08:00';
+  const a = scheduled('a', start, { '刺青時間': { date: { start } } });
+  assert.equal(bookingVisits(a).length, 1);
+  assert.deepEqual(appointmentConflictGroups([a, scheduled('b', start, { '狀態': { select: { name: '取消' } } })]), []);
+});
+test('date-only placeholders and different starts are not identical appointment times', () => {
+  assert.equal(bookingVisits(scheduled('a', '2026-12-16')).length, 0);
+  assert.deepEqual(appointmentConflictGroups([scheduled('a', '2026-12-16T11:00:00+08:00'), scheduled('b', '2026-12-16T13:00:00+08:00')]), []);
+});
+
+
+test('NT spellings share one combined visit type and a short calendar title', () => {
+  for (const value of ['NT', 'NT｜已付全額', '諮＋刺（NT）｜已收押金', '諮詢加刺青']) {
+    assert.equal(scheduleTypeFromCategory(value), '諮＋刺');
+  }
+  assert.equal(minimalScheduleTitle('11:00', '諮＋刺'), '11:00 NT');
+});
+test('drawing review has its own label and uses consultation duration', () => {
+  assert.equal(scheduleTypeFromCategory('看圖'), '看圖');
+  assert.equal(minimalScheduleTitle('11:00', '看圖'), '11:00 看圖');
+  const interval = scheduleInterval({ start: '2026-12-01T11:00:00+08:00', type: '看圖' });
+  assert.equal(interval.endMs - interval.startMs, 120 * 60000);
+});
+
+
+test('NT uses tattoo time once even if the work field contains a different time', () => {
+  const item = customPlan({ '行程分類': { select: { name: 'NT' } } });
+  assert.deepEqual(workScheduleForBooking(item), { start: '2026-12-07T11:00:00+08:00', category: 'NT' });
+  assert.equal(bookingVisits(item).length, 1);
+  assert.equal(bookingVisits(item)[0].start, '2026-12-07T11:00:00+08:00');
+});
+test('NT with only tattoo time creates one visit; a genuine earlier consultation is retained', () => {
+  const item = customPlan({ '行程分類': { select: { name: 'NT' } }, '工作行程時間': { date: null } });
+  assert.equal(bookingVisits(item).length, 1);
+  item.properties['諮詢時間'] = { date: { start: '2026-11-29T18:00:00+08:00' } };
+  assert.equal(bookingVisits(item).length, 2);
+  assert.equal(workScheduleForBooking(item).category, '諮詢');
+});
+
+
+test('drawing review is a separate visit before any tattoo time is scheduled', () => {
+  const item = customPlan({ '行程分類': { select: { name: '看圖' } },
+    '看圖時間': { date: { start: '2026-12-10T15:00:00+08:00' } }, '刺青時間': { date: null } });
+  assert.equal(workScheduleForBooking(item).category, '諮詢');
+  assert.deepEqual(bookingVisits(item).map(v => v.type), ['諮詢', '看圖']);
+});
+test('consultation, drawing review and later tattoo retain three independent dates', () => {
+  const item = customPlan({ '諮詢時間': { date: { start: '2026-11-29T18:00:00+08:00' } },
+    '看圖時間': { date: { start: '2026-12-03T15:00:00+08:00' } } });
+  assert.equal(bookingVisits(item).length, 3);
+});
