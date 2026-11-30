@@ -40,7 +40,7 @@ test('webhook handles only the changed booking, without a global booking scan', 
   await syncBookingMinimalSchedules(item.id);
   assert.equal(calls.some(c => c.path === '/databases/bookings/query'), false);
   assert.ok(writes(calls).length > 0);
-  for (const c of writes(calls)) assert.deepEqual(c.body.properties['關聯預約'].relation, [{ id: 'target' }]);
+  for (const c of writes(calls).filter(c => c.body.properties['關聯預約'])) assert.deepEqual(c.body.properties['關聯預約'].relation, [{ id: 'target' }]);
 });
 
 test('backup repairs an existing touch-up time instead of only filling empty relations', async t => {
@@ -51,7 +51,7 @@ test('backup repairs an existing touch-up time instead of only filling empty rel
   assert.equal(write.body.properties['時間'].date.start, date);
   assert.equal(write.body.properties['排程'].title[0].text.content, '11:00 補色');
   const filter = calls.find(c => c.path === '/databases/bookings/query').body.filter;
-  assert.ok(filter.and.some(c => c.or?.some(f => f.property === '工作行程時間')));
+  assert.equal(filter.and.some(c => c.property === '極簡排程'), false);
 });
 
 test('matching instants and manually cancelled schedules cause no writes', async t => {
@@ -65,14 +65,15 @@ test('matching instants and manually cancelled schedules cause no writes', async
   }
 });
 
-test('historical work time cannot overwrite the separate tattoo appointment', async t => {
-  const item = booking({ '行程分類': { select: { name: '刺青｜已付定金' } }, '類型': { select: { name: '客製圖' } }, '刺青時間': { date: { start: '2026-11-07T11:00:00+08:00' } } });
+test('consultation remains separate after category advances to fully paid tattoo', async t => {
+  const tattoo = '2026-11-07T11:00:00+08:00';
+  const item = booking({ '行程分類': { select: { name: '刺青已付全額' } }, '類型': { select: { name: '客製圖' } }, '刺青時間': { date: { start: tattoo } } });
   const calls = mock(t, item);
   await syncBookingMinimalSchedules(item.id);
-  for (const c of writes(calls)) {
-    const start = c.body.properties['時間']?.date.start || c.body.properties['日期時間']?.date.start;
-    assert.equal(start, '2026-11-07T11:00:00+08:00');
-  }
+  const schedules = writes(calls).filter(c => c.body.properties['時間']);
+  assert.ok(schedules.some(c => c.body.properties['類型'].select.name === '諮詢' && c.body.properties['時間'].date.start === date));
+  assert.ok(schedules.some(c => c.body.properties['類型'].select.name === '刺青' && c.body.properties['時間'].date.start === tattoo));
+  assert.ok(writes(calls).some(c => c.path === '/pages/target' && c.body.properties['諮詢時間'].date.start === date));
 });
 
 test('targeted tattoo sync ignores completed, cancelled, archived and ineligible bookings', async t => {
@@ -170,4 +171,18 @@ test('unchanged tattoo schedule and reserved slot generate no writes', async t =
   const result = await syncTattooTimes(item);
   assert.deepEqual(writes(calls), []);
   assert.deepEqual(result, { slotsCreated: 0, slotsUpdated: 0, minimalCreated: 0, minimalUpdated: 0 });
+});
+
+
+test('backup restores a historical consultation even when tattoo relation exists', async t => {
+  const item = booking({
+    '行程分類': { select: { name: '刺青已付全額' } }, '類型': { select: { name: '客製圖' } },
+    '刺青時間': { date: { start: '2026-12-07T11:00:00+08:00' } },
+    '極簡排程': { relation: [{ id: 'tattoo' }] },
+  });
+  const calls = mock(t, item);
+  assert.equal(await syncMissingMinimalSchedules({ reconcile: true }), 1);
+  assert.ok(writes(calls).some(c => c.body.properties['時間']?.date.start === date && c.body.properties['類型'].select.name === '諮詢'));
+  const filter = calls.find(c => c.path === '/databases/bookings/query').body.filter;
+  assert.equal(JSON.stringify(filter).includes('on_or_after'), false);
 });
