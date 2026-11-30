@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { syncBookingMinimalSchedules } from "../../../../lib/notion";
+import { syncBookingMinimalSchedules, syncAppointmentWarnings } from "../../../../lib/notion";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +39,8 @@ export async function POST(request) {
 
   try {
     const result = await syncBookingMinimalSchedules(event.entity.id);
-    return Response.json({ ok: true, result });
+    const appointmentWarnings = await syncAppointmentWarnings();
+    return Response.json({ ok: true, result, appointmentWarnings });
   } catch (error) {
     console.error("Notion webhook sync failed", error);
     return Response.json({ error: "Sync failed" }, { status: 500 });
