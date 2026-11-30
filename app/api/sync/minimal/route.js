@@ -1,4 +1,4 @@
-import { syncMissingMinimalSchedules, syncTattooTimes } from "../../../../lib/notion";
+import { syncMissingMinimalSchedules, syncTattooTimes, syncAppointmentWarnings } from "../../../../lib/notion";
 
 export const maxDuration = 300;
 
@@ -14,7 +14,8 @@ export async function POST(request) {
   try {
     const minimalSynced = await syncMissingMinimalSchedules({ reconcile: true });
     const tattooTimes = await syncTattooTimes();
-    return Response.json({ ok: true, minimalSynced, tattooTimes });
+    const appointmentWarnings = await syncAppointmentWarnings();
+    return Response.json({ ok: true, minimalSynced, tattooTimes, appointmentWarnings });
   } catch (error) {
     console.error("minimal schedule sync failed", error);
     return Response.json({ error: "Sync failed" }, { status: 500 });
